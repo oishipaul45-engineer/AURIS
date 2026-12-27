@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.npz
+*.onnx
+sherpa-onnx-*/
+AurisCentre/
+AurisQuick/
+!*.weights.npz
