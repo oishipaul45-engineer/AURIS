@@ -1,0 +1,37 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300">
+  <rect width="1200" height="300" rx="14" fill="#10110f"/>
+  <g stroke="#303b28" fill="#171c14">
+    <rect x="24" y="25" width="270" height="250" rx="12"/>
+    <rect x="318" y="25" width="270" height="250" rx="12"/>
+    <rect x="612" y="25" width="270" height="250" rx="12"/>
+    <rect x="906" y="25" width="270" height="250" rx="12"/>
+  </g>
+  <g font-family="monospace" font-size="13" fill="#87927c">
+    <text x="48" y="55">01 / LISTEN</text>
+    <text x="342" y="55">02 / RECOGNISE</text>
+    <text x="636" y="55">03 / RESPOND</text>
+    <text x="930" y="55">04 / RESUME</text>
+  </g>
+  <g fill="none" stroke="#d7fa76" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M119 140V115a40 40 0 0 1 80 0v25M119 140h-8v35h20v-35zM199 140h8v35h-20v-35z"/>
+    <rect x="439" y="85" width="28" height="65" rx="14"/>
+    <path d="M425 125v12a28 28 0 0 0 56 0v-12M453 165v22M435 187h36"/>
+    <path d="M735 100v70M759 100v70"/>
+    <path d="M1023 100l45 35-45 35z"/>
+  </g>
+  <g font-family="Arial,sans-serif" font-size="23" font-weight="bold" fill="#efefe7" text-anchor="middle">
+    <text x="159" y="222">Enjoy your music.</text>
+    <text x="453" y="222">Hear your name.</text>
+    <text x="747" y="222">Music pauses.</text>
+    <text x="1041" y="222">Back to listening.</text>
+  </g>
+  <g font-family="monospace" font-size="12" fill="#9ba68e" text-anchor="middle">
+    <text x="159" y="248">MEDIA PLAYBACK</text>
+    <text x="453" y="248">KEYWORD DETECTION</text>
+    <text x="747" y="248">AUTOMATIC RESPONSE</text>
+    <text x="1041" y="248">QUIET INTERVAL</text>
+  </g>
+  <rect x="24" y="25" width="270" height="250" rx="12" fill="none" stroke="#d7fa76" stroke-width="2">
+    <animate attributeName="x" values="24;318;612;906" calcMode="discrete" dur="8s" repeatCount="indefinite"/>
+  </rect>
+</svg>
