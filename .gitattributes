@@ -1,0 +1,11 @@
+*.py linguist-language=Python linguist-detectable=true
+*.js linguist-language=JavaScript linguist-detectable=true
+*.jsx linguist-language=JavaScript linguist-detectable=true
+*.css linguist-language=CSS linguist-detectable=true
+*.html linguist-language=HTML linguist-detectable=true
+
+*.svg linguist-detectable=false
+*.json linguist-detectable=false
+*.ico linguist-detectable=false
+*.jpg linguist-detectable=false
+*.png linguist-detectable=false
