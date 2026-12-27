@@ -1,0 +1,203 @@
+﻿<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#080912"><title>AURIS · Music that hears your name</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f5f4ff;background:#070811 radial-gradient(ellipse 75% 39% at 50% 40%,#17133277,transparent) no-repeat;font:16px/1.5 "Inter","Segoe UI",Arial,sans-serif;min-height:100vh;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;padding:0}button:focus-visible,input:focus-visible{outline:3px solid #8dcaff;outline-offset:4px}
+svg{width:1.25em;height:1.25em;display:block;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round}
+[hidden],body:not(.live) .onlyLive,.live .onlyDemo{display:none!important}
+.row,header,.brand,.help,.switch,.speaker,.volume,footer{display:flex;align-items:center}
+header{height:82px;justify-content:space-between;max-width:1340px;margin:auto;padding:0 5%}
+.brand{gap:10px;font-size:22px;font-weight:700;letter-spacing:.16em}.brand svg{width:37px;height:36px}
+.badge{font-size:12px;letter-spacing:.025em;color:#c4bbff;padding:4px 11px;border-radius:20px;background:#908aff12;border:1px solid #a399ff36;margin-left:17px;font-weight:500}
+.help{gap:8px;font-size:14px;color:#ceccde}.help:hover{color:white}
+.hero{text-align:center;padding:clamp(28px,5.6vh,70px) 18px 0}
+h1{font-weight:600;font-size:clamp(42px,4.9vw,76px);letter-spacing:-.055em;line-height:1.09;margin:0}
+h1 em{font-style:normal;background:linear-gradient(105deg,#93c6ff,#b29bff 52%,#efb4fd);background-clip:text;color:transparent}
+.hero p{font-size:clamp(16px,1.35vw,20px);margin:17px auto 0;max-width:780px;color:#b5b4ca;letter-spacing:-.012em}
+.stage{position:relative;display:grid;place-items:center;height:clamp(225px,32vh,380px);margin:4px 0 0;isolation:isolate}
+canvas{position:absolute;width:100%;height:125%;pointer-events:none;z-index:-2}
+#play{position:relative;display:grid;place-items:center;width:108px;height:108px;border-radius:50%;color:#17132c;background:linear-gradient(140deg,#fff,#ddd9ff 70%,#b8c7ff);box-shadow:0 0 60px #8d79ff88,inset 0 0 0 2px #ffffff91;transition:transform .24s,background .3s}
+#play:before,#play:after{content:"";position:absolute;inset:-13px;border-radius:50%;border:1px solid #c7c4ff64;background:#b9aeff0c;z-index:-1}
+#play:after{inset:-28px;border-color:#ccaaff33}
+#play svg{width:41px;height:41px;stroke-width:1.5}#play:hover{transform:scale(1.065)}#play:active{transform:scale(.97)}
+.playing #play:after{animation:pulse 2.4s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(1.18);opacity:.2}}
+.waiting #play{background:linear-gradient(135deg,#fee9ff,#f0aee7);box-shadow:0 0 65px #ff82df75}
+#caption{font-size:16px;position:absolute;top:calc(50% + 91px);font-weight:500;letter-spacing:.004em;color:#f3f1ff}
+#caption span{color:#bebbd0}
+.player{max-width:570px;margin:13px auto 0;padding:0 20px;display:flex;align-items:center;gap:14px}
+.cover{height:42px;width:42px;border-radius:9px;background:linear-gradient(155deg,#2f2b61,#d49cf6 48%,#ffb1a8 66%,#43308d);position:relative;isolation:isolate;overflow:hidden;flex:none}
+.cover:before{content:'';position:absolute;left:18px;top:8px;width:13px;height:13px;background:#ffefe5;border-radius:50%;box-shadow:0 0 12px #fff}
+.cover:after{content:'';position:absolute;inset:30% 0 0;background:linear-gradient(160deg,#584989,#110e2e);clip-path:polygon(0 42%,28% 16%,57% 55%,88% 39%,100% 26%,100% 100%,0 100%)}
+.song{font-size:14px;white-space:nowrap;font-weight:500}.song small{display:block;font-size:12px;color:#aaa9c4}
+input[type=range]{height:4px;cursor:pointer;appearance:none;background:linear-gradient(90deg,#b9a5ff var(--p,0%),#303044 var(--p,0%));border-radius:10px;margin:0;min-width:0}
+input::-webkit-slider-thumb{appearance:none;border-radius:50%;background:#ebe9ff;width:11px;height:11px}
+#progress{flex:1;min-width:45px}.time{font-size:12px;color:#b8b4cc;font-variant-numeric:tabular-nums}
+.volume{gap:10px;margin-left:6px}#level{width:60px}#sound{color:#d4d1ea}
+section.lab{width:min(940px,90%);margin:clamp(32px,5vh,65px) auto 0}
+.labtop{display:flex;align-items:center;justify-content:space-between;gap:14px}
+h2{font-size:21px;line-height:1.3;letter-spacing:-.035em;font-weight:600;margin:0}
+.switch{gap:11px;font-size:14px;color:#cdcbdd}
+.toggle{width:36px;height:21px;border-radius:15px;background:#403f55;padding:3px}
+.toggle:before{content:'';display:block;height:15px;width:15px;border-radius:50%;background:white;transition:transform .2s}
+[aria-checked=true] .toggle{background:#9473ef}
+[aria-checked=true] .toggle:before{transform:translateX(15px)}
+.options{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:19px}
+.option,.card{border:1px solid #ffffff1f;background:linear-gradient(115deg,#171728,#11121e);border-radius:18px;padding:20px 21px;text-align:left;transition:.2s}
+.option{--tone:#aa9bff;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.option:nth-child(2){--tone:#81d6fa}.option:nth-child(3){--tone:#ee9aca}
+.option:hover,.option.active{border-color:var(--tone);transform:translateY(-2px);background:#1a192c}
+.speaker{justify-content:space-between;width:100%;color:var(--tone);font-weight:500;font-size:14px;gap:10px}
+.speaker svg{width:19px;height:19px}
+.quote{font-size:clamp(16px,1.32vw,19px);color:#eeedf8;font-weight:500;letter-spacing:-.01em}.quote b{font-weight:600;color:var(--tone)}
+.hint{display:flex;align-items:center;justify-content:center;gap:8px;color:#aaa8bf;font-size:14px;text-align:center;margin:18px 0 0}
+footer{margin:38px auto 0;justify-content:center;padding:0 20px 26px;font-size:13px;color:#9291aa;gap:7px}
+dialog{color:inherit;border:1px solid #3b3756;background:#141425;border-radius:22px;max-width:min(475px,92%);margin:auto;padding:30px;line-height:1.55}
+dialog::backdrop{background:#030311bb;backdrop-filter:blur(7px)}dialog p{color:#c5c4d6}dialog button{background:#d4c9ff;padding:10px 20px;color:#16112c;border-radius:12px;font-weight:600}
+.live .lab{max-width:780px}.live .options{grid-template-columns:repeat(2,1fr)}.card{font-size:14px;color:#adaac3;overflow-wrap:anywhere}.card strong{display:block;font-size:18px;color:white;margin-top:6px}
+.live .stage{height:clamp(285px,39vh,435px)}
+#notice{color:#cbc3ff;text-align:center;max-width:590px;margin:4px auto;min-height:24px;padding:0 18px}
+@media(max-width:700px){
+header{height:65px}.brand{font-size:17px;gap:6px}.brand svg{width:28px}.badge{font-size:12px;padding:3px 7px;margin-left:7px}.help{font-size:13px;gap:5px}
+.hero{padding-top:30px}.hero p{max-width:420px;margin-top:13px;font-size:16px}h1{font-size:clamp(37px,9.4vw,53px);max-width:450px;margin:auto;text-wrap:balance}
+.stage{height:207px}#play{width:82px;height:82px}#play svg{width:33px;height:33px}#caption{top:calc(50% + 72px);font-size:15px}
+.player{gap:11px;margin-top:9px}#level{display:none}.volume{margin:0}
+section.lab{margin-top:32px;width:91%}.options,.live .options{grid-template-columns:1fr;gap:10px;margin-top:16px}
+.option{flex-direction:row;align-items:center;padding:17px 16px;border-radius:14px;gap:6px}.speaker{width:auto;justify-content:start;flex-direction:row-reverse;font-size:13px;gap:6px}.quote{font-size:16px;text-align:right}
+h2{font-size:18px}.switch{font-size:13px;gap:7px}.hint{font-size:13px}.hint svg{display:none}
+footer{margin-top:25px}.live .stage{height:225px}
+}
+@media(max-width:380px){.help span{display:none}.labtop{gap:5px}.labtop h2{font-size:16px}.speaker svg{display:none}.option{padding:16px 10px}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head>
+<body class="live">
+<header><div class="row"><div class="brand"><svg viewBox="0 0 40 40" style="stroke-width:4.3"><defs><linearGradient id="logo" x1="0%" x2="100%"><stop stop-color="#81d6ff"/><stop offset=".56" stop-color="#b699ff"/><stop offset="1" stop-color="#ffaced"/></linearGradient></defs><path stroke="url(#logo)" d="M4 17v6 M12 10v20 M20 4v32 M28 12v16 M36 17v6"/></svg>AURIS</div><span class="badge onlyDemo">Interactive demo</span><span class="badge onlyLive">Windows</span></div>
+<button class="help" id="help" aria-label="How it works"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M12 16v-5m0-3h.01"/></svg><span>How it works</span></button></header>
+<main>
+<div class="hero"><h1>Music that hears <em>your name.</em></h1>
+<p class="onlyDemo">When someone says “Oishi,” the music pauses. Two quiet seconds bring it back.</p>
+<p class="onlyLive">Play one song or video, then start listening for “Oishi.”</p></div>
+<div class="stage">
+<canvas aria-hidden="true"></canvas>
+<button id="play" disabled aria-label="Connecting"></button>
+<div id="caption" role="status">Connecting…</div>
+</div>
+<div class="player onlyDemo">
+<div class="cover"></div><div class="song">Midnight Drift<small>AURIS demo track</small></div>
+<input id="progress" aria-label="Track position" type="range" min="0" max="24" value="0" step=".05"><span class="time">0:00</span>
+<div class="volume"><button id="sound" aria-label="Mute"></button><input type="range" aria-label="Volume" id="level" min="0" max="1" value=".52" step=".01"></div>
+</div>
+<div id="notice" class="onlyLive" role="status"></div>
+<section class="lab onlyDemo">
+<div class="labtop"><h2>Try a phrase</h2><button class="switch" role="switch" aria-checked="true" id="named">Include “Oishi”<span class="toggle"></span></button></div>
+<div class="options" id="options"></div>
+<p class="hint"><svg viewBox="0 0 24 24"><path d="M3 3l18 18m-9-3v3m-4 0h8M5 10v1a7 7 0 0 0 11 5.7M9 9v2a3 3 0 0 0 4.8 2.4M9.2 5A3 3 0 0 1 15 6v4m4 0v1l-.3 2"/></svg>Select a phrase to simulate nearby speech. Your microphone stays off.</p>
+</section>
+<section class="lab onlyLive">
+<div class="labtop"><h2>Listening activity</h2><span id="count">0 detections</span></div>
+<div class="options"><div class="card">Media source<strong id="source">Waiting for playback</strong></div><div class="card">Last heard<strong id="last">No calls yet</strong></div></div>
+<p class="hint">Audio is processed on your laptop. No recordings are saved.</p>
+</section>
+</main>
+<footer>Built by Oishi Paul</footer>
+<dialog id="details"><h2>How AURIS works</h2>
+<p class="onlyDemo">Start the demo track, then choose a phrase. Switch off “Include Oishi” to hear how ordinary conversation leaves the music playing.</p>
+<p class="onlyDemo">This demo uses scripted events. It controls only the track on this page.</p>
+<p>The Windows app listens through the laptop microphone for the sound of “Oishi” in English, Bengali and Hindi. When it detects the name, it asks the active media player to pause. It asks the player to resume after two seconds of quiet.</p>
+<p>It can miss a call or react to a mention of Oishi in someone else’s conversation.</p>
+<p class="onlyLive">Stop listening to release the microphone. Closing the app also stops listening. Use your player to resume any track left paused.</p>
+<button id="done">Got it</button></dialog>
+<script>
+const live=true;
+const $=id=>document.getElementById(id), play=$('play'), caption=$('caption'), body=document.body;
+const icon=path=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+path+'</svg>';
+const go=icon('<path fill="currentColor" d="M6.8 4.6Q6.8 2.9 8.5 3.8L20 11Q21.6 12 20 13L8.5 20.2Q6.8 21.1 6.8 19.4Z"/>');
+const pause=icon('<rect x="5.5" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14.5" y="4" width="4" height="16" rx="1" fill="currentColor"/>');
+const mic=icon('<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8"/>');
+const stop=icon('<rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/>');
+function state(sym,label,msg,active=false,waiting=false){
+ if(play.getAttribute('aria-label')!==label||!play.innerHTML){play.innerHTML=sym;play.setAttribute('aria-label',label)}
+ if(caption.textContent!==msg)caption.textContent=msg;
+ body.classList.toggle('playing',active);body.classList.toggle('waiting',waiting)
+}
+$('help').onclick=()=>$('details').showModal();$('done').onclick=()=>$('details').close();
+</script>
+<script>
+const canvas=document.querySelector('canvas'), ctx=canvas.getContext('2d'), reduced=matchMedia('(prefers-reduced-motion:reduce)').matches;
+let w,h,lastFrame=0,phase=0,intensity=1,paint;
+function resize(){
+ const ratio=Math.min(1.6,devicePixelRatio);
+ w=canvas.clientWidth;h=canvas.clientHeight;canvas.width=w*ratio;canvas.height=h*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);
+ paint=ctx.createLinearGradient(0,0,w,0);
+ ['#227dff','#35caff','#5871ff','#9464ff','#a46aff','#bd62ff','#ec6cff','#f18dca'].forEach((v,i)=>paint.addColorStop(i/7,v));
+}
+resize();window.addEventListener('resize',resize);
+function draw(ms){
+ requestAnimationFrame(draw);if(ms-lastFrame<33||document.hidden)return;lastFrame=ms;
+ let on=body.classList.contains('playing'),wait=body.classList.contains('waiting');
+ intensity+=((wait?.2:on?1.15:.93)-intensity)*.09;
+ if(!reduced)phase+=on?.039:.012;
+ const t=phase;
+ ctx.clearRect(0,0,w,h);ctx.globalCompositeOperation='lighter';
+ ctx.strokeStyle=paint;ctx.fillStyle=paint;
+ const unit=Math.min(w/1060,1),A=h*.34*intensity;
+ for(let k=0;k<3;k++){
+  for(let i=0;i<48;i++){
+   const z=i/47;
+   const stroke=()=>{
+    ctx.beginPath();
+    for(let j=0;j<=235;j++){
+     const x=j/235,p=2*x-1,q=Math.abs(p),side=p>0?1:-1;
+     let amp=A*(.12+.88*Math.sin(q*2.78)**1.3)*Math.min(1,q*4)*(.72+.28*unit);
+     const y=h/2+amp*(
+        .61*Math.sin(p*8.7+z*1.85+k*2.5+t+side*.6)
+       +.26*Math.cos(13*p-3*z+k*2.8-t*.64)
+       +.24*Math.cos(p*4.3+z*3.8+t*.87+k)
+       +(z-.5)*.61*Math.sin(9*p+t*.6+k));
+     if(j)ctx.lineTo(x*w,y);else ctx.moveTo(0,y)
+    }
+    ctx.stroke()
+   }
+   ctx.globalAlpha=(.075+.20*Math.pow(Math.sin(Math.PI*z),4))*(k===0?1:.67);
+   ctx.lineWidth=.75;stroke();
+   if(i%6===0){ctx.globalAlpha=.037;ctx.lineWidth=17;ctx.stroke();ctx.globalAlpha=.014;ctx.lineWidth=47;ctx.stroke()}
+  }
+ }
+ for(let i=1;i<680;i++){
+  const x=((i*17.1331)%1)*w,y=h/2+((Math.sin(i*13.4)*.29+Math.sin(i*19.87)*.11)*h+Math.cos(i+t)*7)*intensity;
+  ctx.globalAlpha=.07+.42*(1+Math.sin(i*12+t))*.5;ctx.fillRect(x,y,i%7?1:1.7,i%7?1:1.7)
+ }
+ ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+}
+requestAnimationFrame(draw);
+</script>
+<script>
+body.classList.add('live');
+let active=false;
+const events=new EventSource('events');
+events.onmessage=e=>{
+ const info=JSON.parse(e.data);
+ active=info.mode!=='idle';
+ const held=info.mode==='paused';
+ const label=active?'Stop listening':'Start listening';
+ const msg={loading:'Starting…',idle:'Start listening',listening:'Listening · Click to stop',paused:'Heard Oishi · Music paused'}[info.mode];
+ state(active?stop:mic,label,msg,info.mode==='listening',held);
+ play.disabled=false;
+ $('source').textContent=info.source||'Waiting for playback';
+ $('last').textContent=info.last||'No calls yet';
+ $('notice').textContent=info.message;
+ $('count').textContent=info.count+(info.count===1?' detection':' detections');
+};
+events.onerror=()=>{
+ state(mic,'Disconnected','Disconnected');play.disabled=true;
+ $('notice').textContent='Reopen AURIS from the desktop shortcut.';
+};
+play.onclick=async()=>{
+ play.disabled=true;
+ try{await fetch(active?'stop':'start',{method:'POST'})}catch{$('notice').textContent='Reopen AURIS from the desktop shortcut.'}
+};
+window.addEventListener('pagehide',()=>{navigator.sendBeacon('stop');events.close()});
+</script>
+</body></html>
