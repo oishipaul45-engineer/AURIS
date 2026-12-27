@@ -6,6 +6,8 @@
 
 ### Your music. Your surroundings. One seamless experience.
 
+[![EXPERIENCE AURIS LIVE](https://img.shields.io/badge/EXPERIENCE_AURIS_LIVE-d7fa76?style=for-the-badge&logo=googlechrome&logoColor=10110f)](https://auris-ly28.onrender.com/)
+
 An intelligent audio-awareness system that recognises when someone calls your name and makes room for the world around you.
 
 [Explore the experience](#-experience-auris) · [Architecture](#-under-the-surface) · [Get started](#-get-started) · [Roadmap](#-the-road-ahead)
@@ -82,7 +84,7 @@ AURIS offers two distinct experiences.
 
 Headphones are recommended for the best experience.
 
-The hosted website is being prepared for public deployment. Local setup instructions are available below.
+**[Experience AURIS live](https://auris-ly28.onrender.com/)** — no installation required.
 
 ## 03 — Under the surface
 
@@ -187,7 +189,7 @@ AURIS/
 - [x] Interactive product website
 - [x] Live browser demonstration
 - [x] Personal audio playback
-- [ ] Public website deployment
+- [x] Public website deployment
 - [ ] Windows installer verification and release
 - [ ] Expanded recognition testing
 - [ ] Android application
@@ -226,3 +228,4 @@ Website photography credits are documented in [PHOTOGRAPHY.md](./auris-web/PHOTO
 <sub>2026 · BEYOND LISTENING</sub>
 
 </div>
+
