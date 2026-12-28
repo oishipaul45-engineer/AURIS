@@ -420,3 +420,76 @@ footer{padding:70px 5% 30px;background:#10110f}
   margin-top: 20px;
 }
 
+
+
+/* AURIS install experience */
+.nav-download {
+  cursor: pointer;
+  color: #10110f;
+  background: #d7fa76;
+  border: 1px solid #d7fa76;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+.nav-download:hover { background: #e6ffad; }
+.install-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: #050604d9;
+  backdrop-filter: blur(12px);
+}
+.install-dialog {
+  position: relative;
+  width: min(100%, 510px);
+  padding: clamp(28px, 6vw, 48px);
+  color: #10110f;
+  background: #efefe7;
+  border: 1px solid #d7fa76;
+  box-shadow: 0 25px 90px #0009;
+}
+.install-close {
+  position: absolute;
+  top: 14px;
+  right: 17px;
+  border: 0;
+  background: transparent;
+  color: #10110f;
+  font-size: 30px;
+}
+.install-symbol {
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 30px;
+  color: #d7fa76;
+  background: #10110f;
+}
+.install-dialog .section-index { color: #687052; margin-bottom: 17px; }
+.install-dialog h2 { font-size: clamp(42px, 8vw, 66px); margin-bottom: 20px; }
+.install-dialog h2 span { color: #78963d; }
+.install-instructions { color: #555b4c; font-size: 14px; line-height: 1.8; }
+.install-instructions ol { padding-left: 22px; }
+.install-instructions li { padding: 5px 0; }
+.install-instructions strong { color: #10110f; }
+.install-hint { font-size: 12px; }
+.install-footnote {
+  border-top: 1px solid #c8cbbf;
+  padding-top: 15px;
+  margin-top: 25px;
+  color: #777d6e;
+  font-size: 11px;
+  line-height: 1.7;
+}
+.install-action { margin-top: 15px; }
+@media(max-width:650px) {
+  .nav-download { display: flex; padding: 10px 12px; gap: 7px; font-size: 11px; }
+  .navigation { gap: 10px; }
+  .wordmark { letter-spacing: 3px; }
+  .install-dialog { max-height: 90svh; overflow-y: auto; }
+}

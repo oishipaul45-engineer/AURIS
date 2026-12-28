@@ -146,6 +146,46 @@ function Experience() {
 
 export default function App() {
   const [menu, setMenu] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [installOpen, setInstallOpen] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
+
+  useEffect(() => {
+    const standalone = window.matchMedia("(display-mode: standalone)").matches
+      || window.navigator.standalone === true;
+    setIsInstalled(standalone);
+
+    const handlePrompt = (event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+    };
+    const handleInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+      setInstallOpen(false);
+    };
+
+    window.addEventListener("beforeinstallprompt", handlePrompt);
+    window.addEventListener("appinstalled", handleInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handlePrompt);
+      window.removeEventListener("appinstalled", handleInstalled);
+    };
+  }, []);
+
+  const handleInstall = async () => {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === "accepted") setInstallOpen(false);
+      setInstallPrompt(null);
+    } else {
+      setInstallOpen(true);
+    }
+  };
+
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const { scrollYProgress } = useScroll();
   const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 25 });
 
@@ -175,7 +215,7 @@ export default function App() {
           <a href="#technology" onClick={() => setMenu(false)}>Technology</a>
         </nav>
 
-        <a href="#download" className="nav-download">Get AURIS <ArrowUpRight size={17}/></a>
+        <button type="button" className="nav-download" onClick={handleInstall}>{isInstalled ? "AURIS Installed" : "Install AURIS"} <ArrowUpRight size={17}/></button>
       </header>
 
       <main>
