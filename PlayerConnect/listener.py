@@ -4,9 +4,10 @@ from pathlib import Path
 import sys, json, time, asyncio, threading, re, os
 
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["OMP_NUM_THREADS"] = "1"
 HERE = Path(__file__).resolve().parent
 os.chdir(HERE)
-d = Path("sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01")
+d = Path("sherpa-onnx-streaming-zipformer-en-2023-06-26")
 stop = threading.Event()
 
 
@@ -42,75 +43,89 @@ def spellings(name, sound):
 
 def check_model():
     files = ["tokens.txt", "bpe.model"] + [
-        x + "-epoch-12-avg-2-chunk-16-left-64.int8.onnx"
+        x + "-epoch-99-avg-1-chunk-16-left-128.int8.onnx"
         for x in ("encoder", "decoder", "joiner")
     ]
-    if all((d / f).is_file() for f in files):
-        return
-    import urllib.request, hashlib, tarfile
-
-    url = (
-        "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/"
-        + d.name
-        + ".tar.bz2"
-    )
-    tell("starting", "Downloading the speech model for first use...")
-    with urllib.request.urlopen(url, timeout=35) as response:
-        data = response.read(20_000_000)
-    if (
-        hashlib.sha256(data).hexdigest()
-        != "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"
-    ):
-        raise RuntimeError("The model download was incomplete. Check your connection.")
-    import io
-
-    d.mkdir(exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:bz2") as bundle:
-        for f in files:
-            temp = d / (f + ".tmp")
-            temp.write_bytes(bundle.extractfile(d.name + "/" + f).read())
-            temp.replace(d / f)
+    missing = [f for f in files if not (d / f).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            "Streaming model incomplete: " + ", ".join(missing)
+        )
 
 
 def make_model(name, sound, aliases, level):
-    import sentencepiece, sherpa_onnx, tempfile
+    import sentencepiece
+    import sherpa_onnx
+    import tempfile
 
     check_model()
-    words={}
-    labels=[name]+aliases
-    for i,item in enumerate(labels):
-        for w in spellings(item,sound if i==0 else "")[0]:
-            words.setdefault(w,i)
-    special=any(spellings(n,"")[1] for n in labels if n.isascii())
+    labels = [name] + aliases
+    words = []
+    for i, item in enumerate(labels):
+        for word in spellings(item, sound if i == 0 else "")[0]:
+            if word not in words:
+                words.append(word)
+
+    special = spellings(name, sound)[1]
     sp = sentencepiece.SentencePieceProcessor(model_file=str(d / "bpe.model"))
-    lines = []
-    for w in words:
-        tokens = sp.encode(w, out_type=str)
-        if "<unk>" in tokens or not tokens:
-            raise ValueError("Use an English phonetic spelling for " + w)
-        lines.append(" ".join(tokens) + " @NAME"+str(words[w]))
-    if not lines:
-        raise ValueError("Enter a pronunciation in English letters.")
 
     def model(kind):
         return str(next(d.glob(kind + "-*.int8.onnx")))
 
-    # Use an ASCII relative path for compatibility with Windows ONNX builds.
+    # Sherpa reads the hotwords and BPE vocabulary when creating the recognizer.
     with tempfile.TemporaryDirectory(dir=str(HERE)) as folder:
-        f = Path(folder).relative_to(HERE) / "words.txt"
-        f.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        engine = sherpa_onnx.KeywordSpotter(
+        folder = Path(folder)
+        hot = folder / "hotwords.txt"
+        vocab = folder / "bpe.vocab"
+
+        encoded = []
+        for word in words:
+            pieces = list(sp.encode(word, out_type=str))
+            encoded.append(" ".join(pieces) if pieces else word)
+        hot.write_text("\n".join(encoded) + "\n", encoding="utf-8")
+
+        with vocab.open("w", encoding="utf-8") as out:
+            for i in range(sp.get_piece_size()):
+                out.write(
+                    sp.id_to_piece(i) + " " + str(sp.get_score(i)) + "\n"
+                )
+
+        engine = sherpa_onnx.OnlineRecognizer.from_transducer(
             tokens=str(d / "tokens.txt"),
-            keywords_file=str(f),
             encoder=model("encoder"),
             decoder=model("decoder"),
             joiner=model("joiner"),
             num_threads=1,
-            max_active_paths=min(32,max(8,len(lines)*2)),
-            keywords_score=1.6,
-            keywords_threshold=0.24 - 0.002 * level,
+            decoding_method="modified_beam_search",
+            max_active_paths=4,
+            enable_endpoint_detection=True,
+            rule1_min_trailing_silence=0.65,
+            rule2_min_trailing_silence=0.35,
+            rule3_min_utterance_length=10.0,
+            hotwords_file=str(hot),
+            hotwords_score=2.5,
+            modeling_unit="bpe",
+            bpe_vocab=str(vocab),
+            model_type="zipformer2",
         )
+
     return engine, special
+
+
+def make_whisper_model(name, sound, aliases, level):
+    from faster_whisper import WhisperModel
+
+    labels = [name] + aliases
+    special = spellings(name, sound)[1]
+
+    model = WhisperModel(
+        "small",
+        device="cpu",
+        compute_type="int8",
+        cpu_threads=1,
+        num_workers=1,
+    )
+    return model, special
 
 
 import numpy as np, webrtcvad
@@ -277,63 +292,339 @@ def nickname_profiles(configured):
         if key in presets and key not in result:
             with np.load(HERE / (key+".weights.npz"),allow_pickle=False) as f:
                 result[key] = (presets[key],tuple(f[k] for k in ("W","bias","out","base")))
+    try:
+        from enrollment import load
+        result.update(load(configured))
+    except (OSError, ValueError, ImportError):
+        pass
     return result
 
 
+
+
+
+class WakeNameDetector:
+    """One shared acoustic model, configured with each installer's name."""
+
+    def __init__(self, labels, sound=""):
+        import tempfile
+        import sentencepiece
+        import sherpa_onnx
+
+        self.root = HERE / "models" / "kws-english"
+        self.labels = {}
+        self.keyword_path = None
+
+        sp = sentencepiece.SentencePieceProcessor(
+            model_file=str(self.root / "bpe.model")
+        )
+
+        encoded = []
+        for i, label in enumerate(labels):
+            variants = spellings(label, sound if i == 0 else "")[0]
+            for phrase in variants:
+                key = " ".join(
+                    re.sub(r"[^A-Z ]", " ", phrase.upper()).split()
+                )
+                if not key:
+                    continue
+                self.labels[key] = label
+                pieces = list(sp.encode(key, out_type=str))
+                if pieces:
+                    line = " ".join(pieces)
+                    if line not in encoded:
+                        encoded.append(line)
+
+        if not encoded:
+            raise ValueError("No usable wake-name pronunciations were generated.")
+
+        fd, filename = tempfile.mkstemp(
+            prefix="auris-wake-", suffix=".txt"
+        )
+        import os
+        os.close(fd)
+        self.keyword_path = Path(filename)
+        self.keyword_path.write_text(
+            "\n".join(encoded) + "\n", encoding="utf-8"
+        )
+
+        def model(kind):
+            matches = sorted(
+                self.root.glob(kind + "-*.int8.onnx")
+            )
+            if not matches:
+                raise FileNotFoundError(
+                    "Missing KWS model: " + kind + "-*.int8.onnx"
+                )
+            return str(matches[0])
+
+        required = [
+            self.root / "tokens.txt",
+            self.root / "bpe.model",
+        ]
+        missing = [str(f) for f in required if not f.is_file()]
+        if missing:
+            raise FileNotFoundError("Missing KWS files: " + ", ".join(missing))
+
+        self.spotter = sherpa_onnx.KeywordSpotter(
+            tokens=str(self.root / "tokens.txt"),
+            encoder=model("encoder"),
+            decoder=model("decoder"),
+            joiner=model("joiner"),
+            keywords_file=str(self.keyword_path),
+            num_threads=1,
+            sample_rate=16000,
+            feature_dim=80,
+            max_active_paths=4,
+            keywords_score=1.0,
+            keywords_threshold=0.25,
+            num_trailing_blanks=1,
+            provider="cpu",
+        )
+        self.stream = self.spotter.create_stream()
+
+    def reset(self):
+        self.spotter.reset_stream(self.stream)
+
+    def feed(self, audio):
+        import numpy as np
+
+        samples = (
+            audio.reshape(-1).astype("float32") / 32768.0
+        )
+        self.stream.accept_waveform(16000, samples)
+
+        while self.spotter.is_ready(self.stream):
+            self.spotter.decode_stream(self.stream)
+
+        result = self.spotter.get_result(self.stream)
+        if not result:
+            return ""
+
+        self.spotter.reset_stream(self.stream)
+
+        candidate = result
+        try:
+            parsed = json.loads(result)
+            if isinstance(parsed, dict):
+                candidate = parsed.get("keyword", result)
+        except (ValueError, TypeError):
+            pass
+
+        candidate = " ".join(
+            re.sub(r"[^A-Z ]", " ", str(candidate).upper()).split()
+        )
+
+        if candidate in self.labels:
+            return self.labels[candidate]
+
+        compact = candidate.replace(" ", "")
+        for phrase, label in self.labels.items():
+            if phrase.replace(" ", "") == compact:
+                return label
+
+        return ""
+
 class Calls:
-    def __init__(self, k, special, params, level, profiles=None):
+    def __init__(self, k, special, params, level, profiles=None, primary_name=None, wake=None):
         self.profiles = profiles or {}
+        self.wake = wake
         self.label = ""
         self.adjust = (70-level)*.065
-        self.bias = (70 - level) * 0.02
+        self.bias = (70-level)*.02
         self.params = params
+        self.primary_label = primary_name or "User"
         self.k, self.special = k, special
-        self.stream = k.create_stream() if k else None
-        self.vad = webrtcvad.Vad(2)
+        self.stream = None
+        self.vad = webrtcvad.Vad(1)
         self.quiet = 20
         self.buf = np.zeros(17600, dtype="int16")
         self.cooldown = 0
 
+        self.audio_queue = queue.Queue()
+        self.result_queue = queue.Queue()
+        self.speech_frames = []
+        self.pre_speech = []
+        self.silence_frames = 0
+        self.prompt = ""
+        self.worker = None
+
+        if k is not None:
+            self.worker = threading.Thread(
+                target=self._transcribe_worker, daemon=True
+            )
+            self.worker.start()
+
+    def _transcribe_worker(self):
+        import ctypes
+        ole32 = ctypes.OleDLL("ole32")
+        ole32.CoUninitialize.restype = None
+        initialized = False
+        try:
+            hr = ole32.CoInitializeEx(None, 0)
+            initialized = True
+            while True:
+                audio = self.audio_queue.get()
+                try:
+                    samples = np.concatenate(audio).astype("float32") / 32768.0
+                    segments, _ = self.k.transcribe(
+                        samples,
+                        language=None,
+                        task="transcribe",
+                        beam_size=3,
+                        initial_prompt=self.prompt or None,
+                        hotwords=self.hotwords or None,
+                        condition_on_previous_text=False,
+                        vad_filter=False,
+                    )
+                    text = " ".join(segment.text.strip() for segment in segments)
+                    if text.strip(): print("AURIS WHISPER:", text.strip(), flush=True)
+                    if text.strip():
+                        self.result_queue.put(text.strip())
+                except Exception:
+                    self.result_queue.put("")
+        finally:
+            if initialized:
+                ole32.CoUninitialize()
+
+    def _match_transcript(self, transcript):
+        from difflib import SequenceMatcher
+
+        self.label = ""
+        raw = transcript.strip()
+        legacy = getattr(self, "labels", {}).get(raw)
+        if legacy:
+            self.label = legacy
+            return True
+
+        text = " ".join(re.sub(r"[^A-Z ]", " ", transcript.upper()).split())
+        if not text:
+            return False
+
+        legacy = getattr(self, "labels", {}).get(text)
+        if legacy:
+            self.label = legacy
+            return True
+
+        phrases = getattr(self, "phrases", {})
+        tokens = text.split()
+
+        # Exact phrase matching always has priority.
+        for phrase, label in sorted(
+            phrases.items(), key=lambda item: len(item[0]), reverse=True
+        ):
+            if phrase and (" " + phrase + " ") in (" " + text + " "):
+                self.label = label
+                return True
+
+        # Compare complete spoken words and short word sequences.
+        # Short names require a stricter match to reduce false activations.
+        for phrase, label in phrases.items():
+            target = phrase.replace(" ", "")
+            if len(target) < 4:
+                continue
+
+            count = max(1, len(phrase.split()))
+            threshold = 0.82 if len(target) <= 5 else 0.86
+
+            for start in range(len(tokens)):
+                for size in range(max(1, count - 1), count + 2):
+                    candidate = "".join(tokens[start:start + size])
+                    if not candidate:
+                        continue
+                    score = SequenceMatcher(None, target, candidate).ratio()
+                    if score >= threshold:
+                        self.label = label
+                        return True
+
+        return False
+
     def feed(self, x):
-        k = self.k
-        hits = sum(self.vad.is_speech(a.tobytes(), 16000) for a in x.reshape(5, 320))
-        self.quiet = 0 if hits >= 2 else self.quiet + 1
+        x = x.reshape(-1).astype("int16")
+        hits = sum(
+            self.vad.is_speech(a.tobytes(), 16000)
+            for a in x.reshape(5, 320)
+        )
+        speaking = hits >= 1
+        self.quiet = 0 if speaking else self.quiet + 1
+
         self.buf[:-1600] = self.buf[1600:]
-        self.buf[-1600:] = x.ravel()
-        if k:
-            self.stream.accept_waveform(16000, x.flatten().astype("float32") / 32768)
-        found = False
-        keyword = ""
-        while k and k.is_ready(self.stream):
-            k.decode_stream(self.stream)
-            result=k.get_result(self.stream)
-            if result:
-                keyword=result
-                found = True
-                k.reset_stream(self.stream)
+        self.buf[-1600:] = x
+
+        if self.k is not None:
+            if speaking:
+                if not self.speech_frames:
+                    self.speech_frames.extend(self.pre_speech)
+                self.pre_speech = []
+                self.silence_frames = 0
+                self.speech_frames.append(x.copy())
+            elif self.speech_frames:
+                self.silence_frames += 1
+                self.speech_frames.append(x.copy())
+            else:
+                self.pre_speech.append(x.copy())
+                self.pre_speech = self.pre_speech[-2:]
+
+            if self.speech_frames and (
+                self.silence_frames >= 5 or len(self.speech_frames) >= 80
+            ):
+                utterance = self.speech_frames
+                self.speech_frames = []
+                self.silence_frames = 0
+                if len(utterance) >= 3:
+                    self.audio_queue.put(utterance)
+
         if self.cooldown:
             self.cooldown -= 1
             return ""
-        self.label = getattr(self,"labels",{}).get(keyword,"Keyword") if found else ""
-        if (self.params is not None or self.profiles) and np.max(np.abs(self.buf[-8000:].astype(float))) >= 90:
+
+        self.label = ""
+        found = False
+
+        if self.wake is not None:
+            wake_label = self.wake.feed(x)
+            if wake_label:
+                self.label = wake_label
+                found = True
+
+        if not found:
+            try:
+                while True:
+                    transcript = self.result_queue.get_nowait()
+                    if transcript and self._match_transcript(transcript):
+                        found = True
+                        break
+            except queue.Empty:
+                pass
+
+        # Preserve the existing acoustic nickname profiles.
+        if (self.params is not None or self.profiles) and np.max(
+            np.abs(self.buf[-8000:].astype(float))
+        ) >= 90:
             z = windows(spectrum(self.buf))
+
             if self.params is not None and not found:
-                W,a1,V,b1=self.params
-                if (np.maximum(z@W+a1,0)@V+b1).max()>=2.8+self.bias:
-                    found=True
-                    self.label="Oishi"
+                W, a1, V, b1 = self.params
+                if (np.maximum(z @ W + a1, 0) @ V + b1).max() >= 2.8 + self.bias:
+                    found = True
+                    self.label = self.primary_label
+
             best = 0
-            for key,(threshold,weights) in self.profiles.items():
+            for key, (threshold, weights) in self.profiles.items():
                 W, bias, out, base = weights
-                margin = float((np.maximum(z @ W + bias,0) @ out + base).max()) - threshold - self.adjust
+                margin = float(
+                    (np.maximum(z @ W + bias, 0) @ out + base).max()
+                ) - threshold - self.adjust
                 if margin > best:
                     found = True
                     self.label = key.capitalize()
                     best = margin
+
         if found:
             self.cooldown = 8
             return True
         return ""
+
 
 
 from conversation import Conversation, Player
@@ -346,12 +637,35 @@ updates=queue.Queue()
 
 def prepare(cfg):
     names=[cfg["name"]]+cfg["aliases"]
-    engine,special=make_model(cfg["name"],cfg["sound"],cfg["aliases"],cfg["level"])
+    engine,special=make_whisper_model(cfg["name"],cfg["sound"],cfg["aliases"],cfg["level"])
     weights=nickname_profiles(names)
     params=local_profile(cfg["name"],cfg["sound"],special)
+    from auris_phonwake import PhonMatchWake
+    wake=PhonMatchWake(names, cfg["sound"])
     def fresh():
-        det=Calls(engine,special,params,cfg["level"],weights)
-        det.labels={"NAME"+str(i):name for i,name in enumerate(names)}
+        wake.reset()
+        det=Calls(engine,special,params,cfg["level"],weights,primary_name=cfg["name"],wake=wake)
+        det.labels = {
+            "NAME" + str(i): label for i, label in enumerate(names)
+        }
+        det.phrases = {}
+        prompt_words = []
+        for i, label in enumerate(names):
+            prompt_words.extend(spellings(
+                label, cfg["sound"] if i == 0 else ""
+            )[0])
+        det.prompt = "Names to recognize: " + ", ".join(
+            dict.fromkeys(names + prompt_words)
+        )
+        det.hotwords = ", ".join(dict.fromkeys(names + prompt_words))
+        for i, label in enumerate(names):
+            for phrase in spellings(
+                label, cfg["sound"] if i == 0 else ""
+            )[0]:
+                key = " ".join(
+                    re.sub(r"[^A-Z ]", " ", phrase.upper()).split()
+                )
+                det.phrases[key] = label
         return det
     return names,fresh
 
@@ -371,23 +685,27 @@ def control(pipe):
     for line in pipe:
         if line.strip()==b"H":hold.set()
         elif line.strip()==b"X":break
-        else:updates.put(json.loads(line))
+        else:
+            from modes import effective
+            updates.put(effective(json.loads(line)))
     stop.set()
 
 
 async def monitor(cfg):
+    from modes import effective
+    cfg=effective(cfg)
     import sounddevice as sd
-    from winrt.windows.media.control import (
-        GlobalSystemMediaTransportControlsSessionManager as Manager,
-        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
-    )
-    import winrt.windows.foundation.collections
 
     mic = cfg["device"]
     if mic is not None and sd.query_devices(mic)["name"] != cfg["device_name"]:
         raise ValueError("Microphone changed. Refresh the device list.")
     sd.check_input_settings(device=mic, channels=1, samplerate=16000, dtype="int16")
     configured,fresh=prepare(cfg)
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as Manager,
+        GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
+    )
+    import winrt.windows.foundation.collections
     threading.Thread(target=reload_worker,daemon=True).start()
     det=None
     def refresh():
@@ -413,6 +731,31 @@ async def monitor(cfg):
                 if det.feed(x):
                     tell("listening",time.strftime("%H:%M:%S")+"   "+det.label+" matched · test only")
                 tell("meter","",level=min(1,float(np.max(np.abs(x.astype(float))))/8500),left=None)
+        return
+    if cfg["preset"]=="Gaming":
+        policy=Conversation(cfg["delay"],cfg["adaptive"])
+        lowered=False
+        with sd.InputStream(device=mic,samplerate=16000,channels=1,dtype="int16",blocksize=1600) as stream:
+            det=fresh()
+            tell("listening","Gaming · listening for "+", ".join(configured))
+            while not stop.is_set():
+                x,gap=stream.read(1600)
+                refresh()
+                if stop.is_set():break
+                if gap:
+                    det=fresh()
+                    policy.feed(False,gap=True)
+                    continue
+                called=bool(det.feed(x))
+                if called and not lowered:
+                    policy.reset()
+                    lowered=True
+                    tell("duck","Lowering app volume")
+                if lowered and policy.feed(det.quiet==0,called):
+                    lowered=False
+                    tell("restore","Restoring app volume")
+                tell("meter","",level=min(1,float(np.max(np.abs(x.astype(float))))/8500),
+                    speech=det.quiet==0,left=policy.left if lowered else None)
         return
     ctl = Player(
         await Manager.request_async(),
@@ -482,9 +825,20 @@ if __name__ == "__main__":
         cfg = json.loads(pipe.readline())
 
         threading.Thread(target=control,args=(pipe,),daemon=True).start()
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
         asyncio.run(monitor(cfg))
     except InterruptedError:
         pass
-    except Exception as exc:
-        tell("error", str(exc) or "Check microphone and media permissions")
+    except Exception:
+        import traceback
+        report = traceback.format_exc()
+        try:
+            with open(HERE / "listener-crash.log", "a", encoding="utf-8") as f:
+                f.write("\\n--- " + time.strftime("%Y-%m-%d %H:%M:%S") + " ---\\n")
+                f.write(report + "\\n")
+        except Exception:
+            pass
+        tell("error", report[-1800:])
+        print(report, file=sys.stderr, flush=True)
         sys.exit(1)
+

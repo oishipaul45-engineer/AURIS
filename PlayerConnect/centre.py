@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import json, os, sys, re, time
+from modes import MODES,BLOCKED,Duck,sessions
 from PySide6.QtCore import Qt, QProcess, QTimer, QLockFile, QSize, QRectF
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QLinearGradient, QPen
 from PySide6.QtWidgets import (
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon,
     QMenu,
     QMessageBox,
+    QDialog,
 )
 
 HERE = Path(__file__).resolve().parent
@@ -187,11 +189,11 @@ from conversation import names
 
 ROOT = DATA.parent / "AurisCentre"
 ROOT.mkdir(parents=True, exist_ok=True)
-PREF = ROOT / "instant.json"
+PREF = ROOT / "modes21.json"
 
 
 def prefs():
-    for f in [PREF, ROOT / "centre.json", CONFIG]:
+    for f in [PREF, ROOT / "instant.json", ROOT / "centre.json", CONFIG]:
         try:
             return json.loads(f.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
@@ -289,30 +291,6 @@ def check(text, on):
     return w
 
 
-def startup(enabled):
-    if sys.platform != "win32":
-        return
-    import winreg
-
-    with winreg.CreateKey(
-        winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run"
-    ) as k:
-        if enabled:
-            exe = Path(sys.executable).with_name("pythonw.exe")
-            winreg.SetValueEx(
-                k,
-                "AurisQuick",
-                0,
-                winreg.REG_SZ,
-                f'"{exe}" "{HERE / "centre.py"}" --background',
-            )
-        else:
-            try:
-                winreg.DeleteValue(k, "AurisQuick")
-            except FileNotFoundError:
-                pass
-
-
 def slider(v, title, value, lo, hi, fmt):
     control = QSlider(Qt.Horizontal)
     control.setRange(lo, hi)
@@ -324,10 +302,84 @@ def slider(v, title, value, lo, hi, fmt):
     return control
 
 
+
+class EnrollmentDialog(QDialog):
+    def __init__(self, parent, name, device):
+        super().__init__(parent)
+        self.setWindowTitle("AURIS ? Wake-name enrollment")
+        self.resize(440, 270)
+        self.device = device
+        self.positive, self.negative = [], []
+        layout = QVBoxLayout(self)
+        layout.addWidget(QLabel("Choose the wake name or alias to enroll:"))
+        self.target = QLineEdit(name)
+        layout.addWidget(self.target)
+        self.info = QLabel(
+            "Record 8 positive samples: say the wake name clearly 2?3 times "
+            "in each recording. Then record 8 negative samples of ordinary "
+            "speech without saying that name."
+        )
+        self.info.setWordWrap(True)
+        layout.addWidget(self.info)
+        self.pos = QPushButton("Record wake-name sample (0/8)")
+        self.neg = QPushButton("Record ordinary speech (0/8)")
+        self.finish = QPushButton("Train and save profile")
+        layout.addWidget(self.pos)
+        layout.addWidget(self.neg)
+        layout.addWidget(self.finish)
+        self.pos.clicked.connect(lambda: self.record(True))
+        self.neg.clicked.connect(lambda: self.record(False))
+        self.finish.clicked.connect(self.train_profile)
+
+    def record(self, positive):
+        try:
+            import sounddevice as sd
+            import numpy as np
+            self.info.setText("Recording? speak now.")
+            self.repaint()
+            audio = sd.rec(
+                22400, samplerate=16000, channels=1,
+                dtype="int16", device=self.device
+            )
+            sd.wait()
+            samples = np.asarray(audio, dtype="int16").reshape(-1)
+            target = self.positive if positive else self.negative
+            if np.max(np.abs(samples.astype("float32"))) < 90:
+                raise ValueError("Recording was too quiet. Please try again.")
+            if len(target) < 8:
+                target.append(samples)
+            self.pos.setText(f"Record wake-name sample ({len(self.positive)}/8)")
+            self.neg.setText(f"Record ordinary speech ({len(self.negative)}/8)")
+            self.info.setText(
+                "Good. Continue until you have 8 of each type."
+            )
+        except Exception as e:
+            self.info.setText("Recording failed: " + str(e))
+
+    def train_profile(self):
+        if len(self.positive) < 8 or len(self.negative) < 8:
+            self.info.setText("Please record all 8 positive and 8 negative samples.")
+            return
+        name = self.target.text().strip()
+        if not name:
+            self.info.setText("Enter a wake name or alias first.")
+            return
+        try:
+            from enrollment import train
+            result = train(self.positive, self.negative, name)
+            QMessageBox.information(
+                self, "Enrollment saved",
+                "Profile saved locally. Restart listening to load it.\n"
+                + result["profile"]
+            )
+            self.accept()
+        except Exception as e:
+            self.info.setText("Training/validation failed: " + str(e))
+
 class Panel(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AURIS  /  Player Connect")
+        self.setWindowTitle("AURIS  /  2.1   /   Preview")
         self.setWindowIcon(mark("brand"))
         self.proc = None
         self.stopping = False
@@ -355,7 +407,7 @@ class Panel(QWidget):
         row(
             v,
             label("A U R I S  .", "tag"),
-            label("   /   Player Connect", "small"),
+            label("   /   2.1   /   Preview", "small"),
             None,
             self.light,
             self.savebtn,
@@ -376,6 +428,24 @@ class Panel(QWidget):
         self.source.setWordWrap(True)
         self.scanbtn=button("Scan players",self.probe)
         row(b,self.target,self.source,self.scanbtn).setStretch(1,1)
+        self.preset=QComboBox()
+        self.preset.addItems(list(MODES))
+        self.preset.setCurrentText(c.get("preset","Music"))
+        self.guide=label("","small")
+        self.guide.setWordWrap(True)
+        row(b,label("MODE","tag"),self.preset,self.guide).setStretch(2,1)
+        self.focus=QLineEdit(c.get("focus",""))
+        self.focus.setPlaceholderText("Study keywords, separated by commas")
+        self.game=QComboBox()
+        self.game.setMinimumWidth(185)
+        self.game.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.findgame=button("Find audio apps",self.listgames)
+        row(b,self.game,self.findgame)
+        self.duck=Duck()
+        self.fade=QTimer(self)
+        self.fade.timeout.connect(self.fade_tick)
+        self.meet_end=c.get("meet_end",0)
+        self.active_game=None
         self.wave = Wave()
         b.addWidget(self.wave)
         self.detail = label(
@@ -396,23 +466,25 @@ class Panel(QWidget):
         l.addWidget(label("01   /   LISTEN FOR", "tag"))
 
         def field(title, key, hint):
-            l.addWidget(label(title))
+            caption = label(title)
+            l.addWidget(caption)
             w = QLineEdit()
             w.setPlaceholderText(hint)
             w.setText(c.get(key, ""))
+            setattr(self, key + "_caption", caption)
             l.addWidget(w)
             return w
 
-        self.name = field("Your name", "name", "Oishi")
-        self.sound = field("Pronunciation · optional", "sound", "Oy she")
+        self.name = field("Your wake name", "name", "Choose your wake name")
+        self.sound = field("Pronunciation (optional)", "sound", "How your name sounds in English")
         self.alias = field(
-            "Nicknames · separate with commas", "nick", "Gungun, Chini"
+            "Nicknames - separate with commas", "nick", "Optional aliases"
         )
-        if not self.name.text().strip():
-            self.name.setText("Oishi")
-        if self.name.text().casefold()=="oishi" and self.alias.text().strip().lower() in ("","gungun chini","gungun or chini","gungun and chini"):
-            if not c.get("instant") or self.alias.text().strip():
-                self.alias.setText("Gungun, Chini")
+        self.enrollbtn = button("Enroll wake name / alias", self.enroll)
+        l.addWidget(self.enrollbtn)
+        self.focus_caption = label("STUDY KEYWORDS", "tag")
+        l.addWidget(self.focus_caption)
+        l.addWidget(self.focus)
         self.refreshbtn=button("Refresh",lambda:self.devices())
         row(l,label("Microphone"),None,self.refreshbtn)
         self.device = QComboBox()
@@ -437,7 +509,7 @@ class Panel(QWidget):
         self.level = slider(
             r, "Name sensitivity", c.get("level", 70), 0, 100, lambda x: str(x)
         )
-        self.login = check("Open at Windows sign-in · mic off", c.get("login", False))
+        self.login = label("Preview · Windows startup unchanged","small")
         self.floating = check("Show floating microphone", c.get("floating", True))
         r.addWidget(self.login)
         r.addWidget(self.floating)
@@ -449,14 +521,14 @@ class Panel(QWidget):
         self.shortcut.activated.connect(self.quick)
         self.key.currentTextChanged.connect(self.setkey)
         self.setkey(self.key.currentText())
-        self.editors = [self.target,self.device,self.refreshbtn,right]
+        self.editors = [self.game,self.findgame,self.target,self.device,self.refreshbtn,right]
         self.debounce=QTimer(self)
         self.debounce.setSingleShot(True)
         self.debounce.timeout.connect(self.save)
         def changed():
             self.debounce.start(550)
         self.name.textEdited.connect(lambda _:self.sound.clear())
-        for edit in (self.name,self.sound,self.alias):
+        for edit in (self.name,self.sound,self.alias,self.focus):
             edit.textEdited.connect(changed)
             edit.returnPressed.connect(self.save)
         self.stats = label("0 pauses   /   0 resumes", "tag")
@@ -485,6 +557,54 @@ class Panel(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check_open)
         self.timer.start(650)
+        self.preset.currentTextChanged.connect(self.switch)
+        if self.preset.currentText()=="Meeting" and time.time()>=self.meet_end:
+            self.preset.setCurrentText("Music")
+        self.display_mode()
+
+    def listgames(self):
+        self.game.clear()
+        self.game.addItem("Choose an audio app",None)
+        try:
+            for key,(name,session) in sessions().items():
+                self.game.addItem(f"{name} · PID {session.ProcessId}",key)
+            self.guide.setText(MODES["Gaming"] if self.game.count()>1 else "Start the game, then click Find audio apps.")
+        except Exception as exc:
+            self.guide.setText("Audio mixer unavailable · "+str(exc))
+
+    def fade_tick(self,immediate=False):
+        try:
+            if not self.duck.restore(immediate):self.fade.stop()
+        except Exception:
+            self.fade.stop()
+            self.detail.setText("Check the selected app in Windows Volume Mixer.")
+
+    def display_mode(self):
+        mode=self.preset.currentText()
+        self.guide.setText(MODES[mode])
+        study = mode == "Study"
+        self.name.setVisible(True)
+        self.name_caption.setVisible(True)
+        for w in (self.sound, self.alias, self.sound_caption, self.nick_caption):
+            w.setVisible(not study)
+        self.focus_caption.setVisible(study)
+        self.focus.setVisible(study)
+        for w in (self.game,self.findgame):w.setVisible(mode=="Gaming")
+        for w in (self.target,self.source,self.scanbtn):w.setVisible(mode!="Gaming")
+        if mode=="Gaming" and not self.game.count():self.listgames()
+        self.go.setEnabled(not self.stopping and mode not in BLOCKED)
+        self.testbtn.setEnabled(mode not in BLOCKED)
+        if mode in BLOCKED and not self.proc:self.state("off",MODES[mode])
+
+    def switch(self,mode):
+        if self.proc and not self.stopping:self.quick()
+        self.fade_tick(True)
+        self.meet_end=time.time()+1800 if mode=="Meeting" else 0
+        self.display_mode()
+        self.save()
+        if mode in BLOCKED:self.detail.setText(MODES[mode])
+        else:self.detail.setText("Mode selected · start listening when ready.")
+
 
     def setkey(self, s):
         self.shortcut.setKey(QKeySequence(s if s != "Disabled" else ""))
@@ -521,6 +641,22 @@ class Panel(QWidget):
         task.start(str(exe),["-X","utf8",str(HERE/"media.py"),self.target.currentText()])
         QTimer.singleShot(9000,lambda: task.kill() if not self.scanbtn.isEnabled() and task in self.children() else None)
 
+
+    def enroll(self):
+        try:
+            selected = self.device.currentData()
+            if not selected:
+                raise ValueError("Select a microphone first.")
+            device_id, _device_name = selected
+            dialog = EnrollmentDialog(self, self.name.text().strip(), device_id)
+            dialog.exec()
+            if dialog.result() == QDialog.Accepted:
+                self.detail.setText(
+                    "Enrollment saved. Restart listening to load the new profile."
+                )
+        except Exception as e:
+            self.detail.setText("Enrollment unavailable: " + str(e))
+
     def save(self):
         self.debounce.stop()
         try:
@@ -538,13 +674,16 @@ class Panel(QWidget):
             cfg = dict(
                 target=self.target.currentText(),
                 instant=True,
+                preset=self.preset.currentText(),
+                focus=self.focus.text(),
+                meet_end=self.meet_end,
                 name=name,
                 sound=sound,
                 nick=", ".join(aliases),
                 level=self.level.value(),
                 delay=self.delay.value() / 2,
                 adaptive=self.adaptive.isChecked(),
-                login=self.login.isChecked(),
+
                 light=self.light.isChecked(),
                 key=self.key.currentText(),
                 floating=self.floating.isChecked(),
@@ -552,12 +691,13 @@ class Panel(QWidget):
             )
             temp = PREF.with_suffix(".tmp")
             temp.write_text(json.dumps(cfg), encoding="utf8")
-            if cfg["login"] != prefs().get("login", False):
-                startup(cfg["login"])
+
             temp.replace(PREF)
             self.detail.setText("Settings saved on this computer.")
             i, n = self.device.currentData()
             payload=dict(cfg, aliases=aliases, device=i, device_name=n)
+            if self.preset.currentText()=="Study" and (not names(self.focus.text())):
+                raise ValueError("Enter at least one study keyword.")
             if self.proc and not self.stopping:
                 self.proc.write(json.dumps(payload).encode()+b"\n")
                 self.detail.setText("Updating names…")
@@ -610,12 +750,24 @@ class Panel(QWidget):
             if self.stopping:
                 return
             self.stopping = True
+            self.fade_tick(True)
             self.go.setEnabled(False)
             p = self.proc
             p.write(b"X\n")
             p.closeWriteChannel()
             QTimer.singleShot(450, lambda: p.kill() if self.proc is p else None)
             return
+        mode=self.preset.currentText()
+        if mode in BLOCKED:
+            self.reveal()
+            self.detail.setText(MODES[mode])
+            return
+        if mode=="Gaming" and not testing:
+            self.active_game=self.game.currentData()
+            if not self.active_game:
+                self.reveal()
+                self.detail.setText("Start the game, find audio apps and select the game first.")
+                return
         cfg = self.save()
         if not cfg:
             self.reveal()
@@ -623,6 +775,7 @@ class Panel(QWidget):
         cfg["test_names"] = bool(testing)
         self.testbtn.hide()
         self.err = ""
+        (HERE / "listener-stderr.log").write_text("", encoding="utf-8")
         self.proc = p = QProcess(self)
         for w in self.editors:
             w.setEnabled(False)
@@ -636,20 +789,17 @@ class Panel(QWidget):
         )
         p.started.connect(lambda: p.write(json.dumps(cfg).encode() + b"\n"))
         p.start(
-            str(
-                Path(sys.executable).with_name("python.exe")
-                if sys.platform == "win32"
-                else Path(sys.executable)
-            ),
-            ["-u", str(HERE / "listener.py")],
+            sys.executable,
+            ["-X", "faulthandler", "-u", str(HERE / "listener.py")],
         )
 
     def stderr(self):
         if self.proc:
-            self.err = (
-                self.err
-                + bytes(self.proc.readAllStandardError()).decode(errors="replace")
-            )[-500:]
+            chunk = bytes(self.proc.readAllStandardError()).decode(errors="replace")
+            if chunk:
+                self.err += chunk
+                with open(HERE / "listener-stderr.log", "a", encoding="utf-8") as f:
+                    f.write(chunk)
 
     def read(self):
         while self.proc and self.proc.canReadLine():
@@ -658,6 +808,22 @@ class Panel(QWidget):
             except ValueError:
                 continue
             if self.stopping:
+                continue
+            if event["mode"]=="duck":
+                try:
+                    self.fade.stop()
+                    title,session=sessions()[self.active_game]
+                    self.duck.lower(session.SimpleAudioVolume)
+                    self.detail.setText(title+" · reduced to 25% of previous volume")
+                except Exception:
+                    self.fade_tick(True)
+                    self.quick()
+                    self.guide.setText("App unavailable or muted. Refresh audio apps and select again.")
+                continue
+            if event["mode"]=="restore":
+                self.fade.start(65)
+                self.clock.setText("MIC ON")
+                self.detail.setText("Gaming · restoring app volume")
                 continue
             if event["mode"]=="media":
                 self.source.setText(event["msg"])
@@ -685,23 +851,35 @@ class Panel(QWidget):
         self.read()
         self.stderr()
         failed = not self.stopping
+        exit_code = self.proc.exitCode()
+        exit_status = self.proc.exitStatus()
+        error_text = self.err.strip()
         self.proc.deleteLater()
         self.proc = None
         self.stopping = False
         if not failed:
             self.state("off", "Microphone off. Any paused music stays paused.")
         elif self.mode != "error":
-            self.state("error", self.err[-180:] or "Cannot start the listener.")
+            detail = error_text or f"Listener exited unexpectedly. Exit code: {exit_code}; status: {exit_status}."
+            self.state("error", detail[-450:])
+        self.fade_tick(True)
         self.testbtn.show()
         self.go.setEnabled(True)
         self.go.setText("Start listening")
         for w in self.editors:
             w.setEnabled(True)
+        self.display_mode()
         self.mini.update()
         if failed:
             self.reveal()
 
     def check_open(self):
+        if self.preset.currentText()=="Meeting":
+            left=int(self.meet_end-time.time())
+            if left<=0:
+                self.preset.setCurrentText("Music")
+                self.detail.setText("Meeting ended · mic remains off until you turn it on.")
+            else:self.clock.setText(f"MIC OFF · {left//60:02}:{left%60:02}")
         f = DATA / "open"
         if f.exists():
             f.unlink(missing_ok=True)
@@ -726,6 +904,7 @@ class Panel(QWidget):
             if not p.waitForFinished(600):
                 p.kill()
                 p.waitForFinished(1000)
+        self.fade_tick(True)
         self.tray.hide()
         QApplication.instance().quit()
 
@@ -736,7 +915,7 @@ if __name__ == "__main__":
     app.setQuitOnLastWindowClosed(False)
     lock = QLockFile(str(DATA / "session.lock"))
     if not lock.tryLock(0):
-        (DATA / "open").touch()
+        # A stable instance may be active. Do not signal it.
         QMessageBox.information(
             None,
             "AURIS",
@@ -744,6 +923,8 @@ if __name__ == "__main__":
         )
         sys.exit(0)
     panel = Panel()
+    app.aboutToQuit.connect(lambda:panel.fade_tick(True))
     if "--background" not in sys.argv or not panel.tray.isVisible():
         panel.show()
     sys.exit(app.exec())
+

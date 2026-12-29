@@ -1,130 +1,84 @@
-"""Playback policy. Each valid input frame represents 100 milliseconds."""
+﻿import sounddevice as sd
+import time, random, webrtcvad
+from array import array
+from itertools import cycle
 
-import re
-from media import scan,title
+mic, out = 1, 4
 
+assert "PRIME 141" in sd.query_devices(out, "output")["name"], "Earbuds number changed"
+assert "Microphone Array" in sd.query_devices(mic, "input")["name"], "Mic number changed"
 
-def names(raw):
-    items = []
-    for word in raw.replace(";", ",").split(","):
-        word = " ".join(word.split())
-        if not word:
-            continue
-        if not re.fullmatch("[A-Za-z][A-Za-z '-]{0,34}[A-Za-z]", word):
-            raise ValueError(
-                "Use English letters for nicknames, at least two letters per name."
+rate = int(sd.query_devices(out)["default_samplerate"])
+n = rate // 50
+
+noise = cycle([
+    array("h", (random.randint(-800,800)
+    for _ in range(n))).tobytes()
+    for _ in range(50)
+])
+
+def play(buf, frames, timing, status):
+    buf[:] = next(noise)
+
+from statistics import median
+vad = webrtcvad.Vad(2)
+
+def read_level():
+    raw = bytes(src.read(320)[0])
+    samples = array("h", raw)
+    rms = (sum(x*x for x in samples)/320)**0.5
+    return rms, vad.is_speech(raw, 16000)
+
+try:
+    with sd.RawInputStream(
+        device=mic, samplerate=16000,
+        channels=1, dtype="int16", blocksize=320
+    ) as src, sd.RawOutputStream(
+        device=out, samplerate=rate,
+        channels=1, dtype="int16",
+        blocksize=n, callback=play
+    ) as speaker:
+
+        print("Stay quiet for 3 seconds...")
+
+        gate = max(30, median(
+            read_level()[0] for _ in range(150)
+        ) * 2)
+
+        print("AURIS READY")
+        print("Noise threshold:", round(gate))
+        print("Say hello once.")
+
+        paused = False
+        voice = silence = 0
+
+        while True:
+            frames = [read_level() for _ in range(5)]
+
+            hits = sum(
+                v and rms > gate for rms, v in frames
             )
-        if word.casefold() not in [v.casefold() for v in items]:
-            items.append(word)
-    if len(items) > 8:
-        raise ValueError("Use up to eight nicknames.")
-    return items
 
+            voice = voice + 1 if hits >= 3 else 0
+            silence = silence + 1 if hits < 2 else 0
 
-class Conversation:
-    def __init__(self, delay, adaptive=True):
-        self.base = int(round(delay * 10))
-        self.adaptive = adaptive
-        self.reset()
+            if not paused and voice >= 2:
+                speaker.abort()
+                paused = True
+                print("\nSpeech detected - paused")
 
-    def reset(self):
-        self.quiet = self.voiced = 0
-        self.target = self.base
+            elif paused and silence >= 20:
+                speaker.start()
+                paused = False
+                print("\nResumed after 2 seconds of quiet")
 
-    def feed(self, speech, called=False, gap=False):
-        if gap or speech or called:
-            self.quiet = 0
-            if speech and not gap:
-                self.voiced += 1
-            if self.adaptive and self.voiced >= 12:
-                self.target = self.base + min(30, 10 * (1 + self.voiced // 40))
-        else:
-            self.quiet += 1
-        return self.quiet >= self.target
+            state = "PAUSED" if paused else "PLAYING"
 
-    @property
-    def left(self):
-        return max(0, self.target - self.quiet) / 10
-
-
-class Player:
-    def __init__(self, manager, status, policy, notify):
-        self.manager, self.status, self.policy, self.notify = (
-            manager,
-            status,
-            policy,
-            notify,
-        )
-        self.owner = None
-        self.target="Auto"
-        self.last_report=""
-
-    def inspect(self):
-        playing,selected,msg=scan(self.manager,self.status,self.target)
-        if msg!=self.last_report:
-            self.last_report=msg
-            self.notify("media",msg)
-        return playing,selected
-
-    def players(self):
-        return self.inspect()[0]
-
-    def selected(self):
-        return self.inspect()[1]
-
-    def release(self, reason):
-        self.owner = None
-        self.notify("waiting", reason)
-
-    async def hit(self):
-        if self.owner is not None:
-            return
-        p = self.selected()
-        if p is None:
-            self.notify("waiting","Name heard · no selected player")
-            return
-        try:
-            ok = await p.try_pause_async()
-        except Exception:
-            self.notify("listening","Name heard · "+title(p)+" could not pause")
-            return
-        if ok:
-            self.owner = p
-            self.policy.reset()
-            self.pending = 7
-            self.notify("paused", "Name heard · "+title(p)+" paused", heard=True)
-        else:
-            self.notify("listening", "Name heard · "+title(p)+" declined pause")
-
-    async def step(self, voice, called=False, gap=False, hold=False):
-        p = self.owner
-        if p is None:
-            return
-        if hold:
-            return self.release("Left paused · resume in your player")
-        try:
-            state = p.get_playback_info().playback_status
-        except Exception:
-            return self.release("Player closed · resume cancelled")
-        if state != self.status.PAUSED:
-            if state == self.status.PLAYING and self.pending:
-                self.pending -= 1
-                self.policy.feed(False, gap=True)
-                return
-            return self.release("Playback changed · automatic resume cancelled")
-        self.pending = 0
-        if self.players():
-            return self.release("Other playback active · original left paused")
-        if self.policy.feed(voice, called, gap):
-            self.owner = None
-            try:
-                if p.get_playback_info().playback_status != self.status.PAUSED or self.players():
-                    return
-                ok = await p.try_play_async()
-            except Exception:
-                return self.release("Player unavailable · resume manually")
-            self.notify(
-                "listening" if ok else "waiting",
-                "Music resumed" if ok else "Resume in your player",
-                resumed=bool(ok),
+            print(
+                f"\r{state:8} | Voice {hits}/5 | Quiet {min(silence,20)/10:.1f}s",
+                end="",
+                flush=True
             )
+
+except KeyboardInterrupt:
+    print("\nAURIS stopped")

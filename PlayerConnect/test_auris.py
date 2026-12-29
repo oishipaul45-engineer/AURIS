@@ -115,20 +115,27 @@ class Tests(unittest.IsolatedAsyncioTestCase):
 
     def test_words(self):
         from unittest.mock import patch
-        import listener
         from pathlib import Path
+        import listener
 
         with patch("listener.check_model"), patch(
             "sentencepiece.SentencePieceProcessor"
-        ) as sp, patch("sherpa_onnx.KeywordSpotter") as engine, patch.object(
-            Path, "glob", lambda *a: iter(["f"])
-        ):
-            sp.return_value.encode.side_effect = lambda w, out_type: w.split()
-            engine.side_effect = lambda **k: Path(k["keywords_file"]).read_text()
-            txt, _ = listener.make_model("Oishi", "Oy she", ["Oishu", "Ash"], 70)
-            self.assertIn("OISHU @NAME1", txt)
-            self.assertIn("ASH @NAME2", txt)
-            self.assertEqual(txt.count("OY SHE @NAME"), 1)
+        ) as sp, patch(
+            "sherpa_onnx.OnlineRecognizer.from_transducer"
+        ) as engine:
+            sp.return_value.get_piece_size.return_value = 2
+            sp.return_value.id_to_piece.side_effect = ["<unk>", "A"]
+            sp.return_value.get_score.return_value = -1.0
+            engine.side_effect = lambda **k: (
+                Path(k["hotwords_file"]).read_text(encoding="utf-8")
+            )
+
+            txt, _ = listener.make_model(
+                "Oishi", "Oy she", ["Oishu", "Ash"], 70
+            )
+            self.assertIn("OISHU", txt)
+            self.assertIn("ASH", txt)
+            self.assertIn("OY SHE", txt)
 
     def test_audio_frame(self):
         import listener as l

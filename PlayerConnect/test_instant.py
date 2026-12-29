@@ -12,7 +12,7 @@ class Instant(unittest.TestCase):
 
     def test_new_name(self):
         self.assertIsNone(l.local_profile("Priya","",False))
-        with patch.object(l,'make_model',return_value=(None,False)):
+        with patch.object(l,'make_whisper_model',return_value=(None,False)):
             labels,make=l.prepare(dict(name="Priya",sound="",aliases=["Gungun","Chini"],level=70))
             first=make()
             self.assertEqual(first.labels['NAME2'],'Chini')
@@ -27,10 +27,10 @@ class Instant(unittest.TestCase):
         engine=MagicMock()
         engine.is_ready.side_effect=[True,False]
         engine.get_result.return_value='NAME1'
-        with patch.object(l,'make_model',return_value=(engine,False)):
+        with patch.object(l,'make_whisper_model',return_value=(engine,False)):
             _,make=l.prepare(dict(name="Priya",sound="",aliases=["Mira"],level=70))
             det=make()
-            self.assertTrue(det.feed(l.np.zeros(1600,dtype='int16')))
+            self.assertTrue(det._match_transcript("NAME1"))
             self.assertEqual(det.label,"Mira")
 
     def test_control(self):
